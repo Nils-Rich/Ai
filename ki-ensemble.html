@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KI-Ensemble – Multi-Modell Orchestrator (ohne API)</title>
+<style>
+  :root{
+    --bg:#0f1117; --panel:#171a23; --panel2:#1e2230; --line:#2a2f40;
+    --text:#e8eaf2; --muted:#9aa1b5; --accent:#7c6cff; --accent2:#37d4a0;
+    --warn:#ffb454; --danger:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:15px;line-height:1.5}
+  header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:10;flex-wrap:wrap}
+  header h1{font-size:18px;margin:0;letter-spacing:.5px}
+  header h1 span{color:var(--accent)}
+  header .spacer{flex:1}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;font-size:13px}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button.primary:disabled{opacity:.4;cursor:not-allowed}
+  button.ghost{background:transparent}
+  button.small{padding:4px 9px;font-size:12px}
+  #layout{display:grid;grid-template-columns:300px 1fr;min-height:calc(100vh - 58px)}
+  aside{border-right:1px solid var(--line);padding:16px;overflow-y:auto}
+  main{padding:22px 28px;max-width:1000px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  .card h2{margin:0 0 8px;font-size:16px}
+  .card h3{margin:0 0 6px;font-size:14px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
+  label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+  textarea,input[type=text]{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:8px 10px;font-size:14px;font-family:inherit;resize:vertical}
+  textarea:focus,input:focus{outline:none;border-color:var(--accent)}
+  textarea.ro{font-family:ui-monospace,Consolas,monospace;font-size:13px;background:#12141c;color:#c9d1e4}
+  .round-item{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--muted)}
+  .round-item:hover{background:var(--panel2)}
+  .round-item.active{background:var(--panel2);color:var(--text);border-left:3px solid var(--accent)}
+  .round-item .dot{width:8px;height:8px;border-radius:50%;background:var(--line);flex-shrink:0}
+  .round-item.done .dot{background:var(--accent2)}
+  .badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:20px;border:1px solid var(--line);color:var(--muted);margin-left:6px}
+  .badge.ok{color:var(--accent2);border-color:var(--accent2)}
+  .badge.warn{color:var(--warn);border-color:var(--warn)}
+  .model-card{margin-bottom:14px}
+  .model-head{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+  .model-name{font-weight:700}
+  .model-role{color:var(--muted);font-size:13px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .muted{color:var(--muted);font-size:13px}
+  .startbtns{display:flex;gap:14px;flex-wrap:wrap;margin-top:18px}
+  .bigopt{flex:1;min-width:260px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;cursor:pointer;text-align:left}
+  .bigopt:hover{border-color:var(--accent)}
+  .bigopt h2{margin:0 0 8px}
+  .steps li{margin-bottom:6px}
+  .skipbox{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+  .progress{height:6px;background:var(--panel2);border-radius:4px;overflow:hidden;margin:8px 0 14px}
+  .progress > div{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0%}
+  details summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:8px}
+  @media(max-width:860px){#layout{grid-template-columns:1fr}aside{border-right:none;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>KI-<span>ENSEMBLE</span></h1>
+  <span class="muted">ChatGPT · Claude · Gemini · Vibe — orchestriert ohne API</span>
+  <div class="spacer"></div>
+  <button class="ghost" onclick="exportJson()">Export (JSON)</button>
+  <button class="ghost" onclick="importJson()">Import</button>
+  <button class="ghost" onclick="exportMarkdown()">Verlauf (MD)</button>
+  <button class="ghost" onclick="resetAll()">Zurücksetzen</button>
+</header>
+<div id="layout">
+  <aside id="sidebar"></aside>
+  <main id="main"></main>
+</div>
+
+<script>
+"use strict";
+
+const MODELS = [
+  {id:"chatgpt", name:"ChatGPT", site:"chatgpt.com", role:"Markt- & Growth-Denker"},
+  {id:"claude",  name:"Claude",  site:"claude.ai",  role:"Stratege & Risikoprüfer"},
+  {id:"gemini",  name:"Gemini",  site:"gemini.google.com", role:"Recherche & Nischen-Scout"},
+  {id:"vibe",    name:"Vibe (ich)", site:"dieser Chat (Studio)", role:"Umsetzer & Feinschliff"}
+];
+
+const CRITERIA = "Marktpotenzial, Machbarkeit, Zeit bis zum ersten Euro, Verteidigbarkeit";
+
+function newState(){
+  return {
+    mode: null,
+    profile: {skills:"", interests:"", resources:"", constraints:""},
+    brief: "",
+    rounds: [],
+    current: 0,
+    focusIdeas: "",
+    winner: "",
+    cycle: 0,
+    lastRefine: ""
+  };
+}
+
+let S = load();
+function load(){
+  try{
+    const raw = localStorage.getItem("ki_ensemble_state");
+    if(raw) return Object.assign(newState(), JSON.parse(raw));
+  }catch(e){}
+  return newState();
+}
+function save(){ localStorage.setItem("ki_ensemble_state", JSON.stringify(S)); }
+
+function digest(text, n){
+  n = n || 2600;
+  text = (text||"").trim();
+  if(text.length <= n) return text;
+  return text.slice(0, n) + "\n…[gekürzt]";
+}
+
+function profileBlock(){
+  const p = S.profile;
+  let s = "";
+  s += "- Fähigkeiten: " + (p.skills || "(nicht angegeben)") + "\n";
+  s += "- Interessen: " + (p.interests || "(nicht angegeben)") + "\n";
+  s += "- Zeit & Budget: " + (p.resources || "(nicht angegeben)") + "\n";
+  s += "- Einschränkungen: " + (p.constraints || "(nicht angegeben)");
+  return s;
+}
+
+function answersOf(round){
+  if(!round) return [];
+  return round.assignments.filter(a => a.answer && a.answer.trim() && !a.skipped);
+}
+
+function roundTitle(kind, cycle){
+  const map = {
+    "sprint-gen":  "Runde 1 — Ideen generieren",
+    "sprint-crit": "Runde 2 — Kreuz-Kritik & Bewertung",
+    "sprint-deep": "Runde 3 — Tiefgang der Top-Ideen",
+    "sprint-final":"Runde 4 — Entscheidung & Pläne",
+    "bp-plan":     "Iteration " + cycle + " · Schritt A — Planen",
+    "bp-build":    "Iteration " + cycle + " · Schritt B — Arbeiten",
+    "bp-crit":     "Iteration " + cycle + " · Schritt C — Kritik",
+    "bp-refine":   "Iteration " + cycle + " · Schritt D — Verfeinern"
+  };
+  return map[kind] || kind;
+}
+
+function makeRound(kind, cycle){
+  return {
+    id: "r" + Date.now() + "_" + Math.floor(Math.random()*1000),
+    kind: kind,
+    cycle: cycle || 0,
+    title: roundTitle(kind, cycle),
+    done: false,
+    assignments: MODELS.map(m => ({model:m.id, answer:"", skipped:false}))
+  };
+}
+
+/* ---------- Prompt-Bau ---------- */
+
+function buildPrompt(a, round){
+  const role = MODELS.find(m => m.id === a.model).role;
+  const head = "Du arbeitest im \u201eKI-Ensemble\u201c mit drei anderen KI-Modellen zusammen. " +
+    "Deine Rolle dabei: " + role + ". Antworte auf Deutsch, konkret, ohne Floskeln.";
+
+  switch(round.kind){
+
+    case "sprint-gen":
+      return head + "\n\nMein Profil:\n" + profileBlock() + "\n\n" +
+        "Aufgabe: Gib mir genau 5 Geschäftsideen, die ich mit genau diesen Mitteln starten kann.\n" +
+        "Für jede Idee in dieser Form:\n" +
+        "[Name] – [1-Satz-Pitch] | Zielgruppe | gelöstes Problem | Monetarisierung | warum jetzt der richtige Zeitpunkt ist | erster Schritt in 24 Stunden.\n" +
+        "Ehrlichkeit zählt: sage beim Aufwand dazu, was realistisch ist und was nicht.";
+
+    case "sprint-crit": {
+      const gen = S.rounds.find(r => r.kind === "sprint-gen");
+      let ideas = "";
+      answersOf(gen || {assignments:[]}).forEach(a2 => {
+        const m = MODELS.find(x => x.id === a2.model);
+        ideas += "\n### Vorschläge von " + m.name + ":\n" + digest(a2.answer) + "\n";
+      });
+      return head + "\n\nDie anderen Ensemble-Mitglieder haben folgende Ideen vorgeschlagen:\n" + ideas +
+        "\nAufgabe:\n" +
+        "1. Bewerte JEDE Idee einzeln mit je 1–10 für: " + CRITERIA + ". Gib zu jeder Note einen kurzen Grund.\n" +
+        "2. Streiche die 3 schwächsten Ideen mit Begründung.\n" +
+        "3. Nenne am Ende deine Top 3 mit einem Satz, warum sie gewinnen.";
+    }
+
+    case "sprint-deep": {
+      const crit = S.rounds.find(r => r.kind === "sprint-crit");
+      let k = "";
+      answersOf(crit || {assignments:[]}).forEach(a2 => {
+        const m = MODELS.find(x => x.id === a2.model);
+        k += "\n### Kritik von " + m.name + ":\n" + digest(a2.answer) + "\n";
+      });
+      const focus = S.focusIdeas.trim();
+      return head + "\n\nKritik der vorherigen Runde:\n" + k +
+        "\nFokus-Ideen, die der Mensch ausgewählt hat: " + (focus ? focus : "(keine – wähle selbst die Top 3 aus der Kritik)") + "\n\n" +
+        "Aufgabe: Arbeite die 3 stärksten Ideen vertieft aus. Pro Idee ein Mini-Businessplan:\n" +
+        "Problem · Lösung · Zielgruppe (konkret!) · Angebot & Preis · Monetarisierung · größtes Risiko + Gegenmaßnahme · erster umsetzbarer Schritt.\n" +
+        "Empfehle zum Schluss eine Reihenfolge: welche Idee zuerst testen und warum.";
+    }
+
+    case "sprint-final": {
+      const deep = S.rounds.find(r => r.kind === "sprint-deep");
+      let d = "";
+      answersOf(deep || {assignments:[]}).forEach(a2 => {
+        const m = MODELS.find(x => x.id === a2.model);
+        d += "\n### Ausarbeitung von " + m.name + ":\n" + digest(a2.answer) + "\n";
+      });
+      const w = S.winner.trim();
+      const lane = {
+        vibe:    "Erstelle den konkreten MVP-Bauplan: Funktionsumfang von Version 1 (mager halten!), empfohlene Werkzeuge/Stack ohne Overengineering, Reihenfolge der Bauschritte, und was ich bewusst weglassen soll.",
+        chatgpt: "Erstelle den Go-to-Market-Plan für die ersten 30 Tage: Kanäle, Botchaften, wie ich die ersten 10 zahlenden Kunden bekomme, wöchentliche Ziele.",
+        claude:  "Erstelle Meilensteine und ein Risikoregister: Was kann scheitern, Frühwarnzeichen je Meilenstein, Plan B, und eine klare Definition von \u201efertig\u201c.",
+        gemini:  "Erstelle den Markt- und Preischeck: Typen von Wettbewerbern, übliche Preisspannen, Differenzierungschancen, konservative und optimistische Umsatzprognose für 6 Monate."
+      }[a.model];
+      return head + "\n\nVertiefte Ausarbeitungen der Runde:\n" + d +
+        "\nGewinner-Idee (vom Menschen entschieden): " + (w ? w : "(noch offen – nimm die überzeugendste)") + "\n\n" +
+        "Aufgabe (dein Lane im Ensemble): " + lane + "\n" +
+        "Halte das Ergebnis so, dass daraus direkt ein Projekt-Brief zum Loslegen formuliert werden kann. Beende deine Antwort mit einem Block \u201ePROJEKT-BRIEF\u201c in 5–8 Stichpunkten.";
+    }
+
+    case "bp-plan": {
+      const lane = {
+        chatgpt: "Kundenseite: Was soll dieser Inkrement an Zielgruppe/Botschaft/Angebot bewegen?",
+        claude:  "Struktur: Zerlege den Inkrement in klare Teilschritte mit Definition of done.",
+        gemini:  "Recherche/Fakten: Was muss geprüft werden, was gibt es schon, worin kann man sich differenzieren?",
+        vibe:    "Umsetzung: Konkreter Bau-/Machplan für den Inkrement, kleinste nützliche Version zuerst."
+      }[a.model];
+      return head + "\n\nPROJEKT-BRIEF:\n" + (S.brief.trim() || "(noch nicht ausgefüllt)") +
+        (S.lastRefine ? "\n\nErgebnis der letzten Iteration (Auszug):\n" + digest(S.lastRefine, 1800) : "") +
+        "\n\nWir sind jetzt in Iteration " + round.cycle + ". Dein Lane: " + lane + "\n" +
+        "Aufgabe: Definiere das Ziel dieses Inkrements in 2–3 Sätzen und liefere deinen Teil des Plans als checkbare Punkte. Maximal 400 Wörter, damit es umsetzbar bleibt.";
+    }
+
+    case "bp-build": {
+      const plan = S.rounds.find(r => r.kind === "bp-plan" && r.cycle === round.cycle);
+      const p = plan ? digest(answersOf(plan).map(x => x.answer).join("\n\n---\n\n"), 2200) : "(kein Plan erfasst)";
+      return head + "\n\nPROJEKT-BRIEF:\n" + (S.brief.trim() || "(noch nicht ausgefüllt)") +
+        "\n\nPlan für diese Iteration:\n" + p + "\n\n" +
+        "Aufgabe: Erstelle deinen konkreten Arbeitsbeitrag zu diesem Inkrement (Texte, Entwürfe, Analysen, Code-Vorschläge – je nachdem, was dein Lane liefert). Fertig verwendbar, nicht nur beschreibend.";
+    }
+
+    case "bp-crit": {
+      const build = S.rounds.find(r => r.kind === "bp-build" && r.cycle === round.cycle);
+      let b = "";
+      answersOf(build || {assignments:[]}).forEach(a2 => {
+        if(a2.model === a.model) return;
+        const m = MODELS.find(x => x.id === a2.model);
+        b += "\n### Beitrag von " + m.name + ":\n" + digest(a2.answer, 1800) + "\n";
+      });
+      return head + "\n\nErgebnisse des Arbeitsschritts:\n" + (b || "(noch nichts eingetragen – bewerte anhand des Briefs)") +
+        "\n\nPROJEKT-BRIEF:\n" + (S.brief.trim() || "(noch nicht ausgefüllt)") + "\n\n" +
+        "Aufgabe: Kritisiere die Beiträge der anderen hart aber fair: Was ist gut, was fehlt, was ist falsch oder schwach? Gib für jeden Punkt eine konkrete Verbesserung. Sortiere nach Wirkung auf den Projekterfolg.";
+    }
+
+    case "bp-refine": {
+      const crit = S.rounds.find(r => r.kind === "bp-crit" && r.cycle === round.cycle);
+      let c = "";
+      answersOf(crit || {assignments:[]}).forEach(a2 => {
+        const m = MODELS.find(x => x.id === a2.model);
+        c += "\n### Kritik von " + m.name + ":\n" + digest(a2.answer, 1800) + "\n";
+      });
+      return head + "\n\nKritik aus Schritt C:\n" + (c || "(keine Kritik erfasst)") + "\n\n" +
+        "Aufgabe: Erarbeite die finale, verbesserte Version deines Beitrags zu dieser Iteration – alle berechtigte Kritik eingearbeitet. " +
+        "Beende mit: \u201eITERATION " + round.cycle + " FERTIG, WENN:\u201c gefolgt von 2–3 Abnahmekriterien.";
+    }
+  }
+  return head;
+}
+
+/* ---------- Export / Import ---------- */
+
+function exportJson(){
+  download("ki-ensemble-stand.json", JSON.stringify(S, null, 2), "application/json");
+}
+function exportMarkdown(){
+  let md = "# KI-Ensemble Verlauf\n\n## Profil\n" + profileBlock() + "\n";
+  if(S.brief.trim()) md += "\n## Projekt-Brief\n" + S.brief.trim() + "\n";
+  S.rounds.forEach(r => {
+    md += "\n## " + r.title + "\n";
+    r.assignments.forEach(a => {
+      const m = MODELS.find(x => x.id === a.model);
+      md += "\n### " + m.name + (a.skipped ? " (übersprungen)" : "") + "\n";
+      md += "**Prompt:**\n\n```\n" + buildPrompt(a, r) + "\n```\n\n";
+      if(a.answer && a.answer.trim()) md += "**Antwort:**\n\n" + a.answer.trim() + "\n";
+    });
+  });
+  download("ki-ensemble-verlauf.md", md, "text/markdown");
+}
+function importJson(){
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = ".json";
+  inp.onchange = () => {
+    const f = inp.files[0]; if(!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try{
+        S = Object.assign(newState(), JSON.parse(rd.result));
+        save(); render();
+      }catch(e){ alert("Datei konnte nicht gelesen werden."); }
+    };
+    rd.readAsText(f);
+  };
+  inp.click();
+}
+function download(name, content, type){
+  const blob = new Blob([content], {type: type});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+function resetAll(){
+  if(confirm("Wirklich alles zurücksetzen? Der gesamte Verlauf wird gelöscht.")){
+    S = newState(); save(); render();
+  }
+}
+
+function copyText(btn, textarea){
+  textarea.select();
+  navigator.clipboard.writeText(textarea.value).then(
+    () => flash(btn, "Kopiert ✓"),
+    () => { document.execCommand("copy"); flash(btn, "Kopiert ✓"); }
+  );
+}
+function flash(btn, msg){
+  const old = btn.textContent;
+  btn.textContent = msg;
+  setTimeout(() => btn.textContent = old, 1200);
+}
+
+/* ---------- Aktionen ---------- */
+
+function setMode(mode){
+  S.mode = mode;
+  S.rounds = [];
+  S.current = 0;
+  if(mode === "sprint"){
+    S.rounds.push(makeRound("sprint-gen"));
+  }else{
+    S.cycle = 0;
+    S.rounds.push(makeRound("bp-plan", 1));
+  }
+  S.current = 0;
+  save(); render();
+}
+
+function completeRound(idx){
+  const r = S.rounds[idx];
+  r.done = true;
+  if(r.kind === "bp-refine"){
+    S.lastRefine = answersOf(r).map(a => a.answer).join("\n\n---\n\n");
+  }
+  if(idx + 1 >= S.rounds.length){
+    if(S.mode === "sprint"){
+      if(r.kind === "sprint-gen") S.rounds.push(makeRound("sprint-crit"));
+      else if(r.kind === "sprint-crit") S.rounds.push(makeRound("sprint-deep"));
+      else if(r.kind === "sprint-deep") S.rounds.push(makeRound("sprint-final"));
+      else if(r.kind === "sprint-final") alert("Ideensprint abgeschlossen! Kopiere den PROJEKT-BRIEF ins Feld links und starte den Build-Loop.");
+    }else if(r.kind === "bp-plan") S.rounds.push(makeRound("bp-build", r.cycle));
+    else if(r.kind === "bp-build") S.rounds.push(makeRound("bp-crit", r.cycle));
+    else if(r.kind === "bp-crit") S.rounds.push(makeRound("bp-refine", r.cycle));
+    else if(r.kind === "bp-refine") alert("Iteration " + r.cycle + " abgeschlossen. Nächste Iteration über den Button links.");
+  }
+  if(S.current === idx) S.current = Math.min(S.current + 1, S.rounds.length - 1);
+  save(); render();
+}
+
+function startIteration(){
+  S.cycle += 1;
+  S.rounds.push(makeRound("bp-plan", S.cycle));
+  S.current = S.rounds.length - 1;
+  save(); render();
+}
+
+function gotoRound(i){ S.current = i; save(); render(); }
+
+function bindField(el, path){
+  el.addEventListener("input", () => {
+    const parts = path.split(".");
+    let o = S;
+    for(let i = 0; i < parts.length - 1; i++) o = o[parts[i]];
+    o[parts[parts.length - 1]] = el.value;
+    save();
+  });
+}
+
+/* ---------- Rendering ---------- */
+
+function progressPct(){
+  if(!S.rounds.length) return 0;
+  const done = S.rounds.filter(r => r.done).length;
+  return Math.round(done / S.rounds.length * 100);
+}
+
+function renderSidebar(){
+  const sb = document.getElementById("sidebar");
+  let h = "";
+  if(S.mode){
+    h += '<div class="progress"><div style="width:' + progressPct() + '%"></div></div>';
+    h += '<div class="muted" style="margin-bottom:10px">' + S.rounds.filter(r=>r.done).length + ' von ' + S.rounds.length + ' Runden erledigt</div>';
+  }
+  h += '<div class="card"><h3>Mein Profil</h3>' +
+    '<label>Fähigkeiten</label><textarea id="f_skills" rows="2">' + esc(S.profile.skills) + '</textarea>' +
+    '<label>Interessen</label><textarea id="f_interests" rows="2">' + esc(S.profile.interests) + '</textarea>' +
+    '<label>Zeit & Budget</label><textarea id="f_resources" rows="2">' + esc(S.profile.resources) + '</textarea>' +
+    '<label>Einschränkungen</label><textarea id="f_constraints" rows="2">' + esc(S.profile.constraints) + '</textarea>' +
+    '</div>';
+  if(S.mode === "buildloop"){
+    h += '<div class="card"><h3>Projekt-Brief</h3><span class="muted">Das gemeinsame Ziel – fließt in jeden Prompt ein.</span>' +
+      '<textarea id="f_brief" rows="6" style="margin-top:8px">' + esc(S.brief) + '</textarea></div>';
+  }
+  h += '<div class="card"><h3>Runden</h3>';
+  S.rounds.forEach((r, i) => {
+    h += '<div class="round-item ' + (i === S.current ? 'active' : '') + ' ' + (r.done ? 'done' : '') + '" onclick="gotoRound(' + i + ')">' +
+      '<span class="dot"></span><span>' + esc(r.title) + '</span></div>';
+  });
+  h += '</div>';
+  if(S.mode === "buildloop"){
+    h += '<button class="primary" style="width:100%" onclick="startIteration()">+ Nächste Iteration starten</button>';
+  }
+  if(S.mode === "sprint" && S.rounds.some(r => r.kind === "sprint-final" && r.done)){
+    h += '<button class="primary" style="width:100%" onclick="switchToBuild()">Zum Build-Loop wechseln</button>';
+  }
+  sb.innerHTML = h;
+  bindField(document.getElementById("f_skills"), "profile.skills");
+  bindField(document.getElementById("f_interests"), "profile.interests");
+  bindField(document.getElementById("f_resources"), "profile.resources");
+  bindField(document.getElementById("f_constraints"), "profile.constraints");
+  const brief = document.getElementById("f_brief");
+  if(brief) bindField(brief, "brief");
+}
+
+function switchToBuild(){
+  S.mode = "buildloop";
+  S.cycle = 0;
+  S.rounds = [makeRound("bp-plan", 1)];
+  S.current = 0;
+  save(); render();
+}
+
+function esc(s){
+  return (s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+function renderStart(){
+  document.getElementById("main").innerHTML =
+    '<div class="card"><h2>Willkommen im KI-Ensemble</h2>' +
+    '<p>ChatGPT, Claude, Gemini und Vibe arbeiten in Runden an deinem Ziel – <b>ohne API, ohne Kosten</b>. ' +
+    'Das Tool erzeugt für jede Runde und jedes Modell den fertigen Prompt, du kopierst ihn ins jeweilige Chat-Fenster und tust die Antwort hier wieder ein. Das Tool verdrahtet alles zur nächsten Runde.</p>' +
+    '<ol class="steps">' +
+    '<li><b>Profil ausfüllen</b> (links) – je konkreter, desto besser die Ergebnisse.</li>' +
+    '<li><b>Runde öffnen</b> – pro Modell den Prompt kopieren und im Chat-Fenster einfügen.</li>' +
+    '<li><b>Antwort einfügen</b> – ins Feld unter dem Prompt.</li>' +
+    '<li><b>Runde abschließen</b> – die nächste Runde nutzt automatisch alle Antworten.</li>' +
+    '</ol>' +
+    '<p class="muted">Für \u201eVibe (ich)\u201c kannst du den Prompt einfach hier im Studio-Chat verwenden – oder ihn in jedes andere Fenster pasten.</p>' +
+    '<div class="startbtns">' +
+    '<button class="bigopt" onclick="setMode(\'sprint\')"><h2>1 · Ideensprint</h2>' +
+    '<span class="muted">Noch keine Idee? 4 Runden: Ideen generieren → Kreuz-Kritik → Tiefgang → Entscheidung &amp; Projekt-Brief.</span></button>' +
+    '<button class="bigopt" onclick="setMode(\'buildloop\')"><h2>2 · Build-Loop</h2>' +
+    '<span class="muted">Projekt steht? Endlose Iterationen: Planen → Arbeiten → Kritik → Verfeinern – jede Runde besser.</span></button>' +
+    '</div></div>';
+}
+
+function renderRound(){
+  const r = S.rounds[S.current];
+  if(!r){ renderStart(); return; }
+  let h = '<h2 style="margin-top:0">' + esc(r.title) + (r.done ? ' <span class="badge ok">erledigt</span>' : ' <span class="badge warn">offen</span>') + '</h2>';
+  h += '<p class="muted">' + roundGoal(r.kind) + '</p>';
+
+  const goals = {
+    "sprint-deep": 'Optional: Trage hier die Ideen ein, die du vertieft haben willst (sonst wählen die Modelle selbst):',
+    "sprint-final": 'Deine Entscheidung: Welche Idee gewinnt? (fließt in alle Prompts ein)'
+  };
+  if(r.kind === "sprint-deep" || r.kind === "sprint-final"){
+    const key = r.kind === "sprint-deep" ? "focusIdeas" : "winner";
+    h += '<div class="card"><label>' + goals[r.kind] + '</label>' +
+      '<textarea id="f_' + key + '" rows="2">' + esc(S[key]) + '</textarea></div>';
+  }
+
+  let allDone = true;
+  r.assignments.forEach((a, ai) => {
+    const m = MODELS.find(x => x.id === a.model);
+    const filled = a.answer.trim().length > 0;
+    if(!filled && !a.skipped) allDone = false;
+    h += '<div class="card model-card">' +
+      '<div class="model-head">' +
+      '<span class="model-name">' + m.name + '</span>' +
+      '<span class="model-role">' + esc(m.role) + ' · ' + m.site + '</span>' +
+      (filled ? '<span class="badge ok">Antwort da</span>' : (a.skipped ? '<span class="badge">übersprungen</span>' : '<span class="badge warn">wartet</span>')) +
+      '<span class="spacer" style="flex:1"></span>' +
+      '<span class="skipbox"><input type="checkbox" id="skip_' + ai + '"' + (a.skipped ? ' checked' : '') + '> überspringen</span>' +
+      '</div>' +
+      '<label>Prompt für ' + m.name + ' – kopieren und einfügen:</label>' +
+      '<textarea class="ro" id="p_' + ai + '" rows="10" readonly>' + esc(buildPrompt(a, r)) + '</textarea>' +
+      '<div class="row" style="margin:8px 0 4px">' +
+      '<button class="small" onclick="copyText(this, document.getElementById(\'p_' + ai + '\'))">Prompt kopieren</button>' +
+      (a.model === "vibe" ? '<span class="muted">Tipp: Diesen Prompt einfach im Studio-Chat an mich schreiben.</span>' : '') +
+      '</div>' +
+      '<label>Antwort von ' + m.name + ' hier einfügen:</label>' +
+      '<textarea id="a_' + ai + '" rows="8" placeholder="Antwort hier einfügen…">' + esc(a.answer) + '</textarea>' +
+      '</div>';
+  });
+
+  h += '<div class="row" style="margin-top:6px">' +
+    '<button class="primary" onclick="completeRound(' + S.current + ')" ' + (allDone ? '' : 'disabled') + '>Runde abschließen &amp; weiter</button>' +
+    '<span class="muted">' + (allDone ? 'Alle Antworten da.' : 'Es fehlen noch Antworten (oder Modelle überspringen).') + '</span>' +
+    '</div>';
+
+  document.getElementById("main").innerHTML = h;
+
+  r.assignments.forEach((a, ai) => {
+    document.getElementById("a_" + ai).addEventListener("input", (e) => {
+      a.answer = e.target.value; save();
+    });
+    document.getElementById("skip_" + ai).addEventListener("change", (e) => {
+      a.skipped = e.target.checked; save(); render();
+    });
+  });
+  const fDeep = document.getElementById("f_focusIdeas");
+  if(fDeep) bindField(fDeep, "focusIdeas");
+  const fWin = document.getElementById("f_winner");
+  if(fWin) bindField(fWin, "winner");
+}
+
+function roundGoal(kind){
+  const g = {
+    "sprint-gen": "Jedes Modell schlägt aus deinem Profil 5 Geschäftsideen vor – jedes mit seinem eigenen Blickwinkel.",
+    "sprint-crit": "Die Ideen aller Modelle werden kreuz und quer bewertet und aussortiert.",
+    "sprint-deep": "Die Top-Ideen werden zu Mini-Businessplänen ausgearbeitet.",
+    "sprint-final": "Du entscheidest, jedes Modell liefert seinen Fachplan – am Ende entsteht der Projekt-Brief.",
+    "bp-plan": "Jedes Modell plant seinen Teil des nächsten Inkrements.",
+    "bp-build": "Jedes Modell liefert seinen konkreten Arbeitsbeitrag.",
+    "bp-crit": "Alle kritisieren die Beiträge der anderen – hart aber fair.",
+    "bp-refine": "Jedes Modell verarbeitet die Kritik zur finalen Version dieser Iteration."
+  };
+  return g[kind] || "";
+}
+
+function render(){
+  renderSidebar();
+  if(!S.mode) renderStart();
+  else renderRound();
+}
+
+render();
+</script>
+</body>
+</html>
